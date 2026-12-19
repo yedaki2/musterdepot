@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<!-- Die Seite darf nur mit den beiden Kursdiensten sprechen. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src https://finnhub.io https://api.frankfurter.dev">
+<title>Musterdepot</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%231f5f8b'/%3E%3Cpath d='M3 11l3-4 3 2 4-5' stroke='white' stroke-width='1.6' fill='none'/%3E%3C/svg%3E">
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f3f5f7; --card: #fff; --ink: #17212b; --muted: #566472; --line: #d7dee5;
+  --accent: #1f5f8b; --on-accent: #fff; --up: #17703f; --down: #b3261e; --warn: #fff3d6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #11171d; --card: #1a222a; --ink: #e8edf2; --muted: #a1afbc; --line: #313d48;
+    --accent: #7fbce6; --on-accent: #0d1a24; --up: #68cf95; --down: #ff9a90; --warn: #41351a;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 860px; margin: 0 auto; padding: 20px 16px 56px; }
+header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+h1 { font-size: 1.25rem; margin: 0; }
+h2 { font-size: 1.1rem; margin: 32px 0 10px; }
+h3 { font-size: 1rem; margin: 0; overflow-wrap: anywhere; }
+p { margin: 8px 0; }
+.muted { color: var(--muted); font-size: .9rem; }
+.num { font-variant-numeric: tabular-nums; }
+.up { color: var(--up); } .down { color: var(--down); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+#total { font-size: 2.4rem; font-weight: 650; line-height: 1.2; margin: 18px 0 0; }
+#gain { font-size: 1.05rem; font-weight: 600; margin: 2px 0 14px; }
+dl { display: flex; flex-wrap: wrap; gap: 10px 28px; margin: 0; }
+dt { color: var(--muted); font-size: .85rem; } dd { margin: 0; font-weight: 600; }
+button, input { font: inherit; color: inherit; min-height: 44px; border-radius: 8px; }
+button { padding: 8px 16px; border: 1px solid var(--line); background: var(--card); cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+input { width: 100%; padding: 8px 12px; border: 1px solid var(--muted); background: var(--card); }
+label { display: block; font-weight: 600; margin-bottom: 4px; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.row > input { flex: 1 1 200px; width: auto; }
+#message { background: var(--warn); border-radius: 8px; padding: 10px 14px; margin: 14px 0 0; }
+#results { display: grid; gap: 6px; margin-top: 8px; }
+#results button { display: flex; justify-content: space-between; gap: 12px; text-align: left; width: 100%; }
+#results b { flex: none; }
+#positions { display: grid; gap: 10px; }
+.position { display: grid; gap: 10px; }
+.between { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; }
+.between > :last-child { text-align: right; flex: none; }
+#history { list-style: none; margin: 0; padding: 0 16px; }
+#history li { padding: 10px 0; border-top: 1px solid var(--line); }
+#history li:first-child { border-top: 0; }
+#history:empty { display: none; }
+details { margin-top: 32px; } summary { cursor: pointer; font-weight: 600; padding: 10px 0; }
+details .card + .card { margin-top: 10px; }
+dialog { width: min(440px, calc(100% - 24px)); border: 1px solid var(--line); border-radius: 12px; padding: 20px; background: var(--card); color: var(--ink); }
+dialog::backdrop { background: rgb(0 0 0 / .5); }
+dialog h2 { margin: 0 0 8px; overflow-wrap: anywhere; }
+dialog .row { margin-top: 16px; }
+#askText { white-space: pre-line; }
+.error { color: var(--down); font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Musterdepot</h1>
+    <button id="refresh" type="button">Kurse aktualisieren</button>
+  </header>
+  <p id="message" role="status" hidden></p>
+
+  <section aria-label="Überblick">
+    <p id="total" class="num"></p>
+    <p id="gain" class="num"></p>
+    <dl class="num">
+      <div><dt>Bargeld</dt><dd id="cash"></dd></div>
+      <div><dt>Aktienwert</dt><dd id="stocks"></dd></div>
+      <div><dt>Gezahlte Gebühren</dt><dd id="fees"></dd></div>
+    </dl>
+  </section>
+
+  <section id="keySection" class="card" style="margin-top:20px">
+    <form id="keyForm">
+      <label for="keyInput">Finnhub-Schlüssel</label>
+      <p class="muted">Für Live-Kurse brauchst du einen kostenlosen API-Schlüssel von finnhub.io. Du findest ihn dort nach der Anmeldung im Dashboard unter „API Key“. Kopiere ihn vollständig. Er wird nur in diesem Browser gespeichert.</p>
+      <div class="row">
+        <input id="keyInput" type="password" autocomplete="off" spellcheck="false">
+        <button id="keyOk" class="primary">Speichern</button>
+      </div>
+      <p id="keyError" class="error" role="alert"></p>
+    </form>
+  </section>
+
+  <section>
+    <h2><label for="search" style="margin:0">Aktie suchen</label></h2>
+    <input id="search" type="search" autocomplete="off" placeholder="Firma oder Kürzel, z. B. Apple">
+    <p id="searchInfo" class="muted" role="status">Nur Aktien, die an US-Börsen gehandelt werden.</p>
+    <div id="results"></div>
+  </section>
+
+  <section>
+    <h2>Positionen</h2>
+    <p id="noPositions" class="muted">Noch keine Aktien. Such oben nach einer Firma und kaufe deine erste Aktie.</p>
+    <div id="positions"></div>
+    <p class="muted">US-Aktien werden in Dollar gehandelt. Dein Gewinn in Euro hängt deshalb auch vom Dollarkurs ab.</p>
+  </section>
+
+  <section>
+    <h2>Verlauf</h2>
+    <p id="noHistory" class="muted">Noch keine Aufträge.</p>
+    <ul id="history" class="card"></ul>
+  </section>
+
+  <details>
+    <summary>Sichern und Einstellungen</summary>
+    <div class="card">
+      <h3>Auf ein anderes Gerät übertragen</h3>
+      <p class="muted">Speichere hier eine Datei und lade sie auf dem anderen Gerät. Das Depot dort wird dabei ersetzt.</p>
+      <div class="row">
+        <button id="export" type="button">Depot speichern</button>
+        <button id="import" type="button">Depot laden</button>
+        <input id="file" type="file" accept=".json,application/json" hidden>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Einstellungen</h3>
+      <div class="row" style="margin-top:10px">
+        <button id="changeKey" type="button">Schlüssel ändern</button>
+        <button id="reset" type="button">Depot neu starten</button>
+      </div>
+    </div>
+  </details>
+</main>
+
+<dialog id="trade" aria-labelledby="tradeTitle">
+  <form id="tradeForm">
+    <h2 id="tradeTitle"></h2>
+    <p id="tradePrice" class="num"></p>
+    <p id="tradeLimit" class="muted num"></p>
+    <label for="qty">Stückzahl</label>
+    <input id="qty" inputmode="numeric" autocomplete="off">
+    <p id="tradeSum" class="num"></p>
+    <p id="tradeError" class="error" role="alert"></p>
+    <div class="row">
+      <button id="tradeOk" class="primary"></button>
+      <button id="tradeCancel" type="button">Abbrechen</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="ask" aria-labelledby="askTitle">
+  <form method="dialog">
+    <h2 id="askTitle"></h2>
+    <p id="askText"></p>
+    <div class="row">
+      <button id="askOk" class="primary" value="ok"></button>
+      <button value="cancel">Abbrechen</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+'use strict';
+// Alle Geldbeträge sind ganze Cent.
+const START = 1000000, FEE = 100;
+const STORE = 'musterdepot', KEY = 'musterdepot-schluessel';
+const $ = id => document.getElementById(id);
+
+// ---------- Anzeigehilfen ----------
+const euroFormat = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' });
+const dollarFormat = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'USD' });
+const percentFormat = new Intl.NumberFormat('de-DE', { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero' });
+const euro = cents => euroFormat.format(Math.round(cents) / 100);
+const time = ms => new Date(ms).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
+const gainText = (gain, base) => `${Math.round(gain) > 0 ? '+' : ''}${euro(gain)} (${percentFormat.format(base ? gain / base : 0)})`;
+const gainClass = gain => Math.round(gain) > 0 ? 'up' : Math.round(gain) < 0 ? 'down' : '';
+
+// Texte landen immer als Text im Dokument, nie als HTML.
+function el(tag, props, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+function say(text) { $('message').textContent = text; $('message').hidden = !text; }
+
+// ---------- Depot ----------
+const emptyDepot = () => ({ version: 1, changedAt: Date.now(), trades: [], prices: {} });
+
+// Rechnet Bargeld und Bestände aus den Aufträgen aus. Wirft einen Fehler, wenn ein Auftrag unmöglich ist.
+function calculate(trades) {
+  let cash = START;
+  const positions = new Map();
+  for (const t of trades) {
+    const p = positions.get(t.symbol) || { symbol: t.symbol, name: t.name, qty: 0, cost: 0, lastTrade: null };
+    if (t.type === 'buy') {
+      cash -= t.qty * t.price + FEE;
+      p.qty += t.qty;
+      p.cost += t.qty * t.price;
+    } else {
+      if (t.qty > p.qty) throw new Error('So viele Aktien hast du nicht.');
+      cash += t.qty * t.price - FEE;
+      p.cost -= p.cost * t.qty / p.qty;
+      p.qty -= t.qty;
+    }
+    if (cash < 0) throw new Error('Dafür reicht dein Bargeld nicht.');
+    p.lastTrade = { price: t.price, at: t.at };
+    if (p.qty) positions.set(t.symbol, p); else positions.delete(t.symbol);
+  }
+  return { cash, positions: [...positions.values()], fees: trades.length * FEE };
+}
+
+// Prüft gespeicherte oder geladene Daten und übernimmt nur bekannte Felder.
+function checkDepot(data) {
+  const whole = n => Number.isSafeInteger(n) && n > 0;
+  const symbolOk = s => typeof s === 'string' && /^[A-Z0-9.\-]{1,20}$/.test(s);
+  const dateOk = n => whole(n) && n < 8.64e15;
+  if (!data || data.version !== 1 || !dateOk(data.changedAt) || !Array.isArray(data.trades)) throw new Error('Das ist keine gültige Depotdatei.');
+  const trades = data.trades.map(t => {
+    if (!t || !['buy', 'sell'].includes(t.type) || !symbolOk(t.symbol) || typeof t.name !== 'string' ||
+        !whole(t.qty) || !whole(t.price) || !dateOk(t.at)) throw new Error('Die Depotdatei ist beschädigt.');
+    return { type: t.type, symbol: t.symbol, name: t.name.slice(0, 120), qty: t.qty, price: t.price, at: t.at };
+  });
+  const prices = {};
+  for (const [symbol, p] of Object.entries(data.prices || {})) {
+    if (symbolOk(symbol) && p && whole(p.price) && dateOk(p.at)) prices[symbol] = { price: p.price, at: p.at };
+  }
+  calculate(trades);
+  return { version: 1, changedAt: data.changedAt, trades, prices };
+}
+
+let depot = emptyDepot();
+let locked = false; // Unlesbare Daten nicht überschreiben.
+function load() {
+  const raw = localStorage.getItem(STORE);
+  if (raw === null) { depot = emptyDepot(); locked = false; return; }
+  try { depot = checkDepot(JSON.parse(raw)); locked = false; }
+  catch {
+    locked = true;
+    say('Das gespeicherte Depot ist nicht lesbar. Lade eine Sicherung oder starte das Depot neu.');
+  }
+}
+function store(next) {
+  try { localStorage.setItem(STORE, JSON.stringify(next)); }
+  catch { throw new Error('Der Browser konnte das Depot nicht speichern.'); }
+  depot = next;
+  locked = false;
+}
+const priceOf = p => depot.prices[p.symbol] || p.lastTrade;
+
+// ---------- Kursdienste ----------
+let keyOpen = false; // Eingabefeld zeigen, obwohl schon ein Schlüssel gespeichert ist.
+async function getJson(url) {
+  let response;
+  try { response = await fetch(url, { signal: AbortSignal.timeout(15000), cache: 'no-store' }); }
+  catch { throw new Error('Der Kursdienst ist nicht erreichbar. Prüfe deine Internetverbindung.'); }
+  if (response.status === 401) {
+    keyOpen = true;
+    $('keySection').hidden = false;
+    throw new Error('Finnhub lehnt den Schlüssel ab. Trage ihn oben noch einmal vollständig ein.');
+  }
+  if (response.status === 403) throw Object.assign(new Error('Für diese Aktie gibt es im kostenlosen Tarif keinen Kurs.'), { single: true });
+  if (response.status === 429) throw new Error('Zu viele Abfragen. Warte eine Minute und versuche es noch einmal.');
+  if (!response.ok) throw new Error('Der Kursdienst meldet einen Fehler. Versuche es später noch einmal.');
+  try { return await response.json(); }
+  catch { throw new Error('Der Kursdienst hat eine unlesbare Antwort geschickt.'); }
+}
+async function finnhub(path, params, token = localStorage.getItem(KEY)) {
+  if (!token) throw new Error('Trage zuerst deinen Finnhub-Schlüssel ein.');
+  return getJson(`https://finnhub.io/api/v1/${path}?${new URLSearchParams({ ...params, token })}`);
+}
+let rate = { value: 0, loadedAt: 0 };
+async function dollarRate() {
+  if (Date.now() - rate.loadedAt > 3600000) {
+    const { rate: value } = await getJson('https://api.frankfurter.dev/v2/rate/usd/eur');
+    if (!(Number.isFinite(value) && value > 0)) throw new Error('Der Dollarkurs ist gerade nicht verfügbar.');
+    rate = { value, loadedAt: Date.now() };
+  }
+  return rate.value;
+}
+async function quote(symbol) {
+  const [data, eurPerDollar] = await Promise.all([finnhub('quote', { symbol }), dollarRate()]);
+  const price = Math.round(data.c * eurPerDollar * 100);
+  if (!(Number.isSafeInteger(price) && price > 0 && data.t > 0)) {
+    throw Object.assign(new Error('Für diese Aktie ist kein Kurs verfügbar.'), { single: true });
+  }
+  return { price, at: data.t * 1000, dollars: data.c, loadedAt: Date.now() };
+}
+function savePrice(symbol, q) {
+  if (locked) return;
+  store({ ...depot, prices: { ...depot.prices, [symbol]: { price: q.price, at: q.at } } });
+}
+
+let refreshing = false;
+async function refresh() {
+  if (refreshing || locked) return;
+  if (!localStorage.getItem(KEY)) { say('Trage zuerst deinen Finnhub-Schlüssel ein.'); return; }
+  refreshing = true;
+  $('refresh').disabled = true;
+  const problems = [];
+  try {
+    for (const p of calculate(depot.trades).positions) {
+      try { savePrice(p.symbol, await quote(p.symbol)); }
+      catch (error) {
+        if (!error.single) throw error;
+        problems.push(p.symbol);
+      }
+    }
+    say(problems.length ? `Kein neuer Kurs für ${problems.join(', ')}. Es gilt der letzte bekannte Kurs.` : '');
+  } catch (error) { say(error.message); }
+  refreshing = false;
+  $('refresh').disabled = false;
+  render();
+}
+
+// ---------- Anzeige ----------
+function render() {
+  const { cash, positions, fees } = calculate(depot.trades);
+  const stocks = positions.reduce((sum, p) => sum + p.qty * priceOf(p).price, 0);
+  const gain = cash + stocks - START;
+  $('total').textContent = euro(cash + stocks);
+  $('gain').textContent = `${gainText(gain, START)} seit Start`;
+  $('gain').className = `num ${gainClass(gain)}`;
+  $('cash').textContent = euro(cash);
+  $('stocks').textContent = euro(stocks);
+  $('fees').textContent = euro(fees);
+  $('keySection').hidden = Boolean(localStorage.getItem(KEY)) && !keyOpen;
+
+  $('noPositions').hidden = positions.length > 0;
+  $('positions').replaceChildren(...positions.map(p => {
+    const now = priceOf(p), value = p.qty * now.price, diff = value - p.cost;
+    return el('article', { className: 'card position' },
+      el('div', { className: 'between' },
+        el('div', {}, el('h3', { textContent: p.name }), el('span', { className: 'muted', textContent: `${p.symbol} · ${p.qty} Stück` })),
+        el('div', { className: 'num' }, el('strong', { textContent: euro(value) }), el('div', { className: gainClass(diff), textContent: gainText(diff, p.cost) }))),
+      el('div', { className: 'muted num', textContent: `Einstandskurs ${euro(p.cost / p.qty)} · Kurs ${euro(now.price)} (${time(now.at)})` }),
+      el('div', { className: 'row' },
+        el('button', { type: 'button', textContent: 'Kaufen', ariaLabel: `${p.name} kaufen`, onclick: () => openTrade('buy', p.symbol, p.name) }),
+        el('button', { type: 'button', textContent: 'Verkaufen', ariaLabel: `${p.name} verkaufen`, onclick: () => openTrade('sell', p.symbol, p.name) })));
+  }));
+
+  $('noHistory').hidden = depot.trades.length > 0;
+  $('history').replaceChildren(...[...depot.trades].reverse().map(t => el('li', { className: 'between' },
+    el('div', {}, el('div', { textContent: `${t.type === 'buy' ? 'Kauf' : 'Verkauf'}: ${t.qty} × ${t.name}` }),
+      el('span', { className: 'muted num', textContent: `${time(t.at)} · Kurs ${euro(t.price)}` })),
+    el('div', { className: 'num', textContent: euro(t.type === 'buy' ? -(t.qty * t.price + FEE) : t.qty * t.price - FEE) }))));
+}
+
+// ---------- Suche ----------
+let searchTimer, searchNumber = 0;
+const SEARCH_HINT = 'Nur Aktien, die an US-Börsen gehandelt werden.';
+$('search').addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  const number = ++searchNumber, q = $('search').value.trim();
+  $('results').replaceChildren();
+  $('searchInfo').textContent = q.length < 2 ? SEARCH_HINT : 'Suche läuft …';
+  if (q.length >= 2) searchTimer = setTimeout(() => runSearch(q, number), 450);
+});
+async function runSearch(q, number) {
+  try {
+    const data = await finnhub('search', { q, exchange: 'US' });
+    if (number !== searchNumber) return; // Es wurde schon weitergetippt.
+    const hits = (Array.isArray(data.result) ? data.result : []).filter(h => /^[A-Z0-9.\-]{1,20}$/.test(h.symbol)).slice(0, 8);
+    $('searchInfo').textContent = hits.length ? SEARCH_HINT : 'Nichts gefunden. Vielleicht wird die Aktie nicht an einer US-Börse gehandelt.';
+    $('results').replaceChildren(...hits.map(h => {
+      const name = String(h.description || h.symbol);
+      return el('button', { type: 'button', onclick: () => openTrade('buy', h.symbol, name) },
+        el('span', { textContent: name }), el('b', { textContent: h.symbol }));
+    }));
+  } catch (error) { if (number === searchNumber) $('searchInfo').textContent = error.message; }
+}
+
+// ---------- Kaufen und Verkaufen ----------
+let order = null;
+async function openTrade(type, symbol, name) {
+  if (locked) { say('Lade zuerst eine Sicherung oder starte das Depot neu.'); return; }
+  order = { type, symbol, name, quote: null, busy: false };
+  $('tradeTitle').textContent = `${name} ${type === 'buy' ? 'kaufen' : 'verkaufen'}`;
+  $('tradeOk').textContent = type === 'buy' ? 'Jetzt kaufen' : 'Jetzt verkaufen';
+  $('qty').value = '';
+  $('tradeError').textContent = '';
+  showOrder();
+  $('trade').showModal();
+  $('qty').focus();
+  await loadQuote(order);
+}
+async function loadQuote(current) {
+  current.busy = true;
+  showOrder();
+  try {
+    current.quote = await quote(current.symbol);
+    if (depot.prices[current.symbol] || calculate(depot.trades).positions.some(p => p.symbol === current.symbol)) {
+      savePrice(current.symbol, current.quote);
+      render();
+    }
+  } catch (error) {
+    current.quote = null;
+    if (order === current) $('tradeError').textContent = error.message;
+  }
+  current.busy = false;
+  if (order === current) showOrder();
+}
+function readQty() {
+  const text = $('qty').value.trim();
+  return /^\d{1,9}$/.test(text) && Number(text) > 0 ? Number(text) : 0;
+}
+function showOrder() {
+  if (!order) return;
+  const { type, symbol, quote: q, busy } = order;
+  const { cash, positions } = calculate(depot.trades);
+  const held = positions.find(p => p.symbol === symbol)?.qty || 0;
+  $('tradeOk').disabled = busy || !q;
+  $('tradePrice').textContent = q ? `Kurs: ${euro(q.price)} (${dollarFormat.format(q.dollars)}), Stand ${time(q.at)}` : busy ? 'Kurs wird geladen …' : 'Kein Kurs';
+  $('tradeLimit').textContent = type === 'sell' ? `Du hast ${held} Stück.`
+    : `Bargeld: ${euro(cash)}${q ? `, das reicht für höchstens ${Math.max(0, Math.floor((cash - FEE) / q.price))} Stück.` : ''}`;
+  const qty = readQty();
+  $('tradeSum').textContent = !q || !qty ? `Gebühr pro Auftrag: ${euro(FEE)}`
+    : type === 'buy' ? `${euro(qty * q.price)} + ${euro(FEE)} Gebühr = ${euro(qty * q.price + FEE)}`
+    : `${euro(qty * q.price)} − ${euro(FEE)} Gebühr = ${euro(qty * q.price - FEE)}`;
+}
+$('qty').addEventListener('input', () => {
+  if (order?.quote) $('tradeError').textContent = ''; // Ohne Kurs bleibt der Grund stehen.
+  showOrder();
+});
+$('tradeCancel').addEventListener('click', () => $('trade').close());
+$('trade').addEventListener('close', () => { order = null; });
+$('tradeForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const current = order;
+  if (!current || current.busy || !current.quote) return;
+  $('tradeError').textContent = '';
+  const qty = readQty();
+  if (!qty) { $('tradeError').textContent = 'Gib eine ganze Stückzahl ab 1 ein.'; return; }
+  // Ein Kurs, der länger als eine Minute offen steht, wird vor dem Auftrag erneuert.
+  if (Date.now() - current.quote.loadedAt > 60000) {
+    const before = current.quote.price;
+    await loadQuote(current);
+    if (order !== current || !current.quote) return;
+    if (current.quote.price !== before) {
+      $('tradeError').textContent = 'Der Kurs hat sich geändert. Prüfe die Summe und bestätige noch einmal.';
+      return;
+    }
+  }
+  try {
+    const q = current.quote, now = Date.now();
+    const trades = [...depot.trades, { type: current.type, symbol: current.symbol, name: current.name.slice(0, 120), qty, price: q.price, at: now }];
+    calculate(trades);
+    store({ ...depot, changedAt: now, trades, prices: { ...depot.prices, [current.symbol]: { price: q.price, at: q.at } } });
+    $('trade').close();
+    say(`${qty} × ${current.name} ${current.type === 'buy' ? 'gekauft' : 'verkauft'}.`);
+    render();
+  } catch (error) { $('tradeError').textContent = error.message; }
+});
+
+// ---------- Sichern, Laden, Einstellungen ----------
+function ask(title, text, okLabel) {
+  $('askTitle').textContent = title;
+  $('askText').textContent = text;
+  $('askOk').textContent = okLabel;
+  $('ask').returnValue = '';
+  $('ask').showModal();
+  return new Promise(resolve => $('ask').addEventListener('close', () => resolve($('ask').returnValue === 'ok'), { once: true }));
+}
+function summary(d) {
+  const { cash, positions } = calculate(d.trades);
+  const value = positions.reduce((sum, p) => sum + p.qty * (d.prices[p.symbol] || p.lastTrade).price, cash);
+  return `${euro(value)}, ${d.trades.length} ${d.trades.length === 1 ? 'Auftrag' : 'Aufträge'}, zuletzt geändert ${time(d.changedAt)}`;
+}
+$('export').addEventListener('click', () => {
+  if (locked) { say('Das gespeicherte Depot ist nicht lesbar und kann nicht gesichert werden.'); return; }
+  const url = URL.createObjectURL(new Blob([JSON.stringify(depot, null, 2)], { type: 'application/json' }));
+  const day = new Date().toLocaleDateString('sv-SE');
+  const link = el('a', { href: url, download: `musterdepot-${day}.json` });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+});
+$('import').addEventListener('click', () => $('file').click());
+$('file').addEventListener('change', async () => {
+  const file = $('file').files[0];
+  $('file').value = '';
+  if (!file) return;
+  let next;
+  try { next = checkDepot(JSON.parse(await file.text())); }
+  catch (error) { say(error instanceof SyntaxError ? 'Das ist keine gültige Depotdatei.' : error.message); return; }
+  const here = locked ? 'nicht lesbar' : summary(depot);
+  const older = !locked && next.changedAt < depot.changedAt && depot.trades.length ? '\n\nAchtung: Die Datei ist älter als das Depot auf diesem Gerät.' : '';
+  if (!await ask('Depot ersetzen?', `Auf diesem Gerät: ${here}\n\nIn der Datei: ${summary(next)}${older}`, 'Ersetzen')) return;
+  try { store(next); say('Depot geladen.'); render(); if (localStorage.getItem(KEY)) refresh(); }
+  catch (error) { say(error.message); }
+});
+$('reset').addEventListener('click', async () => {
+  if (!await ask('Depot neu starten?', `Alle Aufträge werden gelöscht und du beginnst wieder mit ${euro(START)}. Das lässt sich nur mit einer Sicherung rückgängig machen.`, 'Neu starten')) return;
+  try { store(emptyDepot()); say('Depot neu gestartet.'); render(); }
+  catch (error) { say(error.message); }
+});
+$('changeKey').addEventListener('click', () => { keyOpen = true; render(); $('keyInput').focus(); });
+$('keyForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const key = $('keyInput').value.trim();
+  if (!key || $('keyOk').disabled) return;
+  // Erst bei Finnhub prüfen, dann speichern.
+  $('keyOk').disabled = true;
+  $('keyError').textContent = '';
+  try {
+    await finnhub('quote', { symbol: 'AAPL' }, key);
+    localStorage.setItem(KEY, key);
+  } catch (error) {
+    $('keyError').textContent = error instanceof DOMException ? 'Der Browser konnte den Schlüssel nicht speichern.' : error.message;
+    return;
+  } finally { $('keyOk').disabled = false; }
+  keyOpen = false;
+  $('keyInput').value = '';
+  say('Schlüssel geprüft und gespeichert.');
+  render();
+  if (depot.trades.length) refresh();
+});
+
+// ---------- Start ----------
+$('refresh').addEventListener('click', refresh);
+const autoRefresh = () => { if (!document.hidden && localStorage.getItem(KEY) && depot.trades.length) refresh(); };
+setInterval(autoRefresh, 60000);
+document.addEventListener('visibilitychange', autoRefresh);
+// Änderungen aus einem zweiten Tab übernehmen.
+window.addEventListener('storage', () => { load(); render(); showOrder(); });
+load();
+render();
+autoRefresh();
+</script>
+</body>
+</html>
