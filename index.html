@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<!-- Die Seite darf nur mit den beiden Kursdiensten sprechen. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src https://finnhub.io https://api.frankfurter.dev">
+<!-- Die Seite darf nur mit den beiden Kursdiensten sprechen. TradingView läuft abgeschottet in einem eigenen Rahmen. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src https://finnhub.io https://api.frankfurter.dev; frame-src https://www.tradingview-widget.com">
 <title>Musterdepot</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%231f5f8b'/%3E%3Cpath d='M3 11l3-4 3 2 4-5' stroke='white' stroke-width='1.6' fill='none'/%3E%3C/svg%3E">
 <style>
@@ -61,6 +61,14 @@ label { display: block; font-weight: 600; margin-bottom: 4px; }
 #history:empty { display: none; }
 details { margin-top: 32px; } summary { cursor: pointer; font-weight: 600; padding: 10px 0; }
 details .card + .card { margin-top: 10px; }
+.info { width: 44px; padding: 0; border-radius: 50%; font: italic 700 1.15rem Georgia, serif; }
+.info[aria-expanded="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.chart iframe { display: block; width: 100%; height: 320px; border: 0; }
+.chart p { margin: 4px 0 0; font-size: .8rem; }
+.chart a { color: inherit; }
+#trade { width: min(580px, calc(100% - 24px)); }
+#trade h2:focus { outline: none; }
+#tradeChart { margin: 12px 0; }
 dialog { width: min(440px, calc(100% - 24px)); border: 1px solid var(--line); border-radius: 12px; padding: 20px; background: var(--card); color: var(--ink); }
 dialog::backdrop { background: rgb(0 0 0 / .5); }
 dialog h2 { margin: 0 0 8px; overflow-wrap: anywhere; }
@@ -142,8 +150,9 @@ dialog .row { margin-top: 16px; }
 
 <dialog id="trade" aria-labelledby="tradeTitle">
   <form id="tradeForm">
-    <h2 id="tradeTitle"></h2>
+    <h2 id="tradeTitle" tabindex="-1" autofocus></h2>
     <p id="tradePrice" class="num"></p>
+    <div id="tradeChart" class="chart"></div>
     <p id="tradeLimit" class="muted num"></p>
     <label for="qty">Stückzahl</label>
     <input id="qty" inputmode="numeric" autocomplete="off">
@@ -320,7 +329,64 @@ async function refresh() {
   render();
 }
 
+// ---------- Kursverlauf ----------
+// Zeitraum|Abstand der Punkte: 1 Tag, 1 Woche, 1 Monat, 1 Jahr, 3 Jahre, 5 Jahre
+const CHART_RANGES = ['1d|1', '1w|15', '1m|60', '12m|1D', '36m|1D', '60m|1W'];
+// Ohne Börse zeigt TradingView bei SAP oder ASML die europäische Aktie. BATS (Cboe) führt alle US-Notierungen,
+// fünfstellige Kürzel auf F oder Y werden außerbörslich (OTC) gehandelt.
+const chartSymbol = symbol => `${/^[A-Z]{4}[FY]$/.test(symbol) ? 'OTC' : 'BATS'}:${symbol}`;
+function chart(symbol, name) {
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+  const settings = {
+    symbols: [[`${chartSymbol(symbol)}|1D`]], dateRanges: CHART_RANGES, chartType: 'area', colorTheme: dark ? 'dark' : 'light',
+    backgroundColor: dark ? 'rgba(26, 34, 42, 1)' : 'rgba(255, 255, 255, 1)',
+    chartOnly: false, autosize: true, width: '100%', height: '100%', scalePosition: 'right', scaleMode: 'Normal'
+  };
+  const frame = el('iframe', {
+    title: `Kursverlauf von ${name}`,
+    src: `https://www.tradingview-widget.com/embed-widget/symbol-overview/?locale=de_DE#${encodeURIComponent(JSON.stringify(settings))}`
+  });
+  frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox');
+  return [frame, el('p', { className: 'muted' }, 'Verlauf in Dollar, zeitverzögert. Diagramm von ',
+    el('a', { href: 'https://de.tradingview.com/', target: '_blank', rel: 'noopener noreferrer', textContent: 'TradingView' }))];
+}
+
 // ---------- Anzeige ----------
+// Jede Position behält ihre Karte, damit ein offenes Diagramm beim Aktualisieren nicht neu lädt.
+const cards = new Map();
+function createCard(symbol) {
+  const card = { name: '', head: el('div', { className: 'between' }), detail: el('div', { className: 'muted num' }), chart: el('div', { className: 'chart', hidden: true }) };
+  card.buy = el('button', { type: 'button', textContent: 'Kaufen', onclick: () => openTrade('buy', symbol, card.name) });
+  card.sell = el('button', { type: 'button', textContent: 'Verkaufen', onclick: () => openTrade('sell', symbol, card.name) });
+  card.info = el('button', { type: 'button', className: 'info', textContent: 'i', ariaExpanded: 'false', onclick: () => {
+    const open = card.chart.hidden;
+    card.chart.hidden = !open;
+    card.info.ariaExpanded = String(open);
+    card.chart.replaceChildren(...(open ? chart(symbol, card.name) : []));
+  } });
+  card.node = el('article', { className: 'card position' }, card.head, card.detail, el('div', { className: 'row' }, card.buy, card.sell, card.info), card.chart);
+  return card;
+}
+function renderPositions(positions) {
+  for (const [symbol, card] of cards) {
+    if (!positions.some(p => p.symbol === symbol)) { card.node.remove(); cards.delete(symbol); }
+  }
+  positions.forEach((p, i) => {
+    if (!cards.has(p.symbol)) cards.set(p.symbol, createCard(p.symbol));
+    const card = cards.get(p.symbol), now = priceOf(p), value = p.qty * now.price, diff = value - p.cost;
+    card.name = p.name;
+    card.buy.ariaLabel = `${p.name} kaufen`;
+    card.sell.ariaLabel = `${p.name} verkaufen`;
+    card.info.ariaLabel = `Kursverlauf von ${p.name}`;
+    card.info.title = 'Kursverlauf';
+    card.head.replaceChildren(
+      el('div', {}, el('h3', { textContent: p.name }), el('span', { className: 'muted', textContent: `${p.symbol} · ${p.qty} Stück` })),
+      el('div', { className: 'num' }, el('strong', { textContent: euro(value) }), el('div', { className: gainClass(diff), textContent: gainText(diff, p.cost) })));
+    card.detail.textContent = `Einstandskurs ${euro(p.cost / p.qty)} · Kurs ${euro(now.price)} (${time(now.at)})`;
+    const place = $('positions').children[i];
+    if (place !== card.node) $('positions').insertBefore(card.node, place || null);
+  });
+}
 function render() {
   const { cash, positions, fees } = calculate(depot.trades);
   const stocks = positions.reduce((sum, p) => sum + p.qty * priceOf(p).price, 0);
@@ -334,17 +400,7 @@ function render() {
   $('keySection').hidden = Boolean(localStorage.getItem(KEY)) && !keyOpen;
 
   $('noPositions').hidden = positions.length > 0;
-  $('positions').replaceChildren(...positions.map(p => {
-    const now = priceOf(p), value = p.qty * now.price, diff = value - p.cost;
-    return el('article', { className: 'card position' },
-      el('div', { className: 'between' },
-        el('div', {}, el('h3', { textContent: p.name }), el('span', { className: 'muted', textContent: `${p.symbol} · ${p.qty} Stück` })),
-        el('div', { className: 'num' }, el('strong', { textContent: euro(value) }), el('div', { className: gainClass(diff), textContent: gainText(diff, p.cost) }))),
-      el('div', { className: 'muted num', textContent: `Einstandskurs ${euro(p.cost / p.qty)} · Kurs ${euro(now.price)} (${time(now.at)})` }),
-      el('div', { className: 'row' },
-        el('button', { type: 'button', textContent: 'Kaufen', ariaLabel: `${p.name} kaufen`, onclick: () => openTrade('buy', p.symbol, p.name) }),
-        el('button', { type: 'button', textContent: 'Verkaufen', ariaLabel: `${p.name} verkaufen`, onclick: () => openTrade('sell', p.symbol, p.name) })));
-  }));
+  renderPositions(positions);
 
   $('noHistory').hidden = depot.trades.length > 0;
   $('history').replaceChildren(...[...depot.trades].reverse().map(t => el('li', { className: 'between' },
@@ -387,8 +443,8 @@ async function openTrade(type, symbol, name) {
   $('qty').value = '';
   $('tradeError').textContent = '';
   showOrder();
-  $('trade').showModal();
-  $('qty').focus();
+  $('tradeChart').replaceChildren(...chart(symbol, name));
+  $('trade').showModal(); // Kein Fokus auf der Stückzahl: Am Handy würde die Tastatur das Diagramm verdecken.
   await loadQuote(order);
 }
 async function loadQuote(current) {
@@ -430,7 +486,11 @@ $('qty').addEventListener('input', () => {
   showOrder();
 });
 $('tradeCancel').addEventListener('click', () => $('trade').close());
-$('trade').addEventListener('close', () => { order = null; });
+$('trade').addEventListener('close', () => {
+  if ($('trade').open) return; // Das Ereignis kommt verzögert, inzwischen kann die nächste Aktie offen sein.
+  order = null;
+  $('tradeChart').replaceChildren();
+});
 $('tradeForm').addEventListener('submit', async event => {
   event.preventDefault();
   const current = order;
